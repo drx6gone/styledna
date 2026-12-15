@@ -88,6 +88,10 @@ def landing():
         st.caption(
             "Примеры созданы с помощью ИИ. Для своего разбора выберите фото одного человека при хорошем освещении."
         )
+        st.markdown(
+            "[Исходный код](https://github.com/drx6gone/styledna) · "
+            "[Тесты и публикация](https://github.com/drx6gone/styledna/actions)"
+        )
 
 
 def generate(pieces, prompts, previous=None, focus=None):

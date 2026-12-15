@@ -19,6 +19,13 @@ def test_start():
     assert app.radio[0].options == ["Женский", "Мужской"]
 
 
+def test_project_links():
+    about = start().expander[0]
+    links = " ".join(block.value for block in about.markdown)
+    assert "(https://github.com/drx6gone/styledna)" in links
+    assert "(https://github.com/drx6gone/styledna/actions)" in links
+
+
 @pytest.mark.integration
 def test_demo_and_undo():
     app = start()
