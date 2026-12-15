@@ -46,6 +46,12 @@ def test_constraints(offline):
         )
 
 
+def test_exclude_genitive_plural_shoes(offline):
+    looks = recommend("w", PHOTO, "На вечер без туфель, без кед и лоферов")
+    for look in looks:
+        assert [i.shape for i in look.items if i.slot == "shoe"] == ["boot"]
+
+
 def test_targeted(offline):
     first = recommend("w", PHOTO)
     updated = recommend(
