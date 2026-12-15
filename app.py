@@ -1,14 +1,14 @@
 """StyleDNA · Streamlit entry point."""
 
 from base64 import b64encode
+from functools import partial
 from html import escape
 
 import streamlit as st
 
 from src.analysis import COLORS, LABELS, Piece, read_image, segment
-from src.art import collage
-from src.report import report
-from src.stylist import ROOT, TITLES, observations, recommend, target
+from src.report import shopping_report
+from src.stylist import CATALOG_DATE, ROOT, TITLES, Filters, observations, recommend, target
 
 st.set_page_config(page_title="StyleDNA · Персональный стилист", page_icon="✳", layout="wide")
 state = st.session_state
@@ -61,7 +61,7 @@ def landing():
     with left, st.container(key="start"):
         html("""<div class="kicker">Персональный стилист</div>
         <div class="headline">Ваш стиль,<br><i>ваши правила</i></div>
-        <div class="intro">Загрузите фото в полный рост. Разберём ваш образ и предложим три новых сочетания с учётом ваших пожеланий.</div>""")
+        <div class="intro">Загрузите фото в полный рост. Соберём три образа из товаров Ozon и Wildberries с высоким рейтингом.</div>""")
         gender = st.radio("Гардероб", ["Женский", "Мужской"], horizontal=True)
         photo = st.file_uploader(
             "Фото в полный рост", type=["jpg", "jpeg", "png", "webp"], label_visibility="collapsed"
@@ -83,10 +83,10 @@ def landing():
                     analyze(file.read_bytes(), code)
     with st.expander("Как работает StyleDNA"):
         st.write(
-            "SegFormer выделяет одежду на фотографии. Мы определяем основные оттенки и видимые пропорции вещей. RuBERT сравнивает пожелания с описаниями 120 вещей. Из них стилист собирает три сочетания. Можно уточнять результат и скачать PDF."
+            "SegFormer выделяет одежду на фотографии. RuBERT сравнивает пожелания с описаниями вещей из подборки Ozon и Wildberries. Уточните результат и скачайте PDF со ссылками на товары."
         )
         st.caption(
-            "Примеры созданы с помощью ИИ. Для своего разбора выберите фото одного человека при хорошем освещении."
+            "Примеры созданы с помощью ИИ. Фото пользователя остаётся в сеансе StyleDNA. Фотографии товаров загружаются с сайтов площадок."
         )
         st.markdown(
             "[Исходный код](https://github.com/drx6gone/styledna) · "
@@ -95,13 +95,14 @@ def landing():
 
 
 def generate(pieces, prompts, previous=None, focus=None):
+    select = partial(recommend, state.gender, pieces, filters=state.filters)
     try:
         with st.spinner("Сравниваем пожелания с вещами в каталоге…"):
             if focus is not None:
-                return recommend(state.gender, pieces, prompts[focus], previous, focus)
+                return select(prompts[focus], previous, focus)
             if len(set(prompts)) == 1:
-                return recommend(state.gender, pieces, prompts[0])
-            return tuple(recommend(state.gender, pieces, prompts[n])[n] for n in range(3))
+                return select(prompts[0])
+            return tuple(select(prompts[n])[n] for n in range(3))
     except ValueError as exc:
         st.warning(str(exc))
     except (RuntimeError, OSError, ImportError):
@@ -177,11 +178,26 @@ def review():
             height=90,
             key="request",
         )
+        saved = state.get("filters", Filters())
+        with st.expander("Где искать вещи и как отбирать товары"):
+            markets = ["Обе площадки", "Ozon", "Wildberries"]
+            market = st.radio(
+                "Магазин", markets, index=markets.index(saved.market), horizontal=True
+            )
+            a, b = st.columns(2)
+            ratings = [4.8, 4.9]
+            counts = [500, 1000, 3000]
+            rating = a.selectbox("Рейтинг от", ratings, index=ratings.index(saved.rating))
+            count = b.selectbox("Отзывов или оценок от", counts, index=counts.index(saved.count))
+            st.caption(
+                "Ozon показывает число отзывов, Wildberries — число оценок. Они могут объединять разные варианты товара."
+            )
         if st.button(
             "Подобрать три образа  →", type="primary", width="stretch", disabled=not pieces
         ):
             prompt = ", ".join(goals + ([request] if request else []))
             prompts = [prompt] * 3
+            state.filters = Filters(market, rating, count)
             looks = generate(pieces, prompts)
             if looks:
                 state.confirmed = [
@@ -198,6 +214,20 @@ def back():
     state["goals"] = state.inputs[1]
 
 
+def product_card(item):
+    name = escape(item.name)
+    return (
+        f'<a class="product" href="{escape(item.url)}" target="_blank" rel="noopener noreferrer">'
+        f'<img src="{escape(item.photo)}" referrerpolicy="no-referrer" alt="{name}">'
+        '<span class="product-info">'
+        f"<strong>{name}</strong>"
+        f'<span class="shade"><span class="swatch" style="background:{COLORS[item.color]}"></span>{escape(item.color)}</span>'
+        f'<span class="rating">★ {item.rating:.1f} · {item.feedback}</span>'
+        f'<span class="store">{item.market} ↗</span>'
+        "</span></a>"
+    )
+
+
 def results():
     html(
         '<div class="kicker">Ваша подборка &nbsp; / &nbsp; '
@@ -206,6 +236,11 @@ def results():
     )
     history = state.history
     _, prompts, looks = history[-1]
+    filters = state.filters
+    st.caption(
+        f"{filters.market} · от {filters.rating:.1f} ★ · от {filters.count} отзывов на Ozon или оценок на Wildberries. "
+        f"Подборка от {CATALOG_DATE}. Данные могут измениться. Нажмите на вещь, чтобы проверить цену, размер и наличие."
+    )
     with st.expander("Фото и история пожеланий"):
         a, b = st.columns([1, 3])
         a.image(state.preview, width="stretch")
@@ -217,17 +252,12 @@ def results():
     for n, (col, look) in enumerate(zip(st.columns(3, gap="medium"), looks)):
         with col:
             html(f'<div class="kicker">Образ 0{n + 1}</div><div class="outfit">{TITLES[n]}</div>')
-            st.image(collage(look), width="stretch")
-            html(
-                "".join(
-                    f'<div class="line"><span class="swatch" style="background:{COLORS[i.color]}"></span>{escape(i.name)}<small>{i.color}</small></div>'
-                    for i in look.items
-                )
-            )
+            html('<div class="products">' + "".join(product_card(i) for i in look.items) + "</div>")
             st.write(look.reason)
             with st.expander("О посадке и деталях"):
                 for item in look.items:
                     st.write(f"**{item.name}** · {item.notes}.")
+                    st.caption(f"{item.market} · артикул {item.sku}")
     st.divider()
     a, b = st.columns([2, 1], gap="large")
     with a:
@@ -255,7 +285,7 @@ def results():
     with b:
         st.download_button(
             "Скачать отчёт PDF",
-            report(state.pieces, looks),
+            partial(shopping_report, tuple(state.pieces), looks),
             file_name="StyleDNA.pdf",
             mime="application/pdf",
             width="stretch",

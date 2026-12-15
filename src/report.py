@@ -1,5 +1,10 @@
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
+from http.client import HTTPException
 from io import BytesIO
+from urllib.request import urlopen
 
+from PIL import Image
 from reportlab.lib.colors import HexColor
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.utils import ImageReader, simpleSplit
@@ -9,10 +14,40 @@ from reportlab.pdfgen import canvas
 
 from .analysis import COLORS
 from .art import collage
-from .stylist import ROOT, TITLES, observations
+from .stylist import CATALOG_DATE, ROOT, TITLES, observations
 
 
-def report(pieces, looks):
+@lru_cache(maxsize=128)
+def _download(url):
+    with urlopen(url, timeout=4) as response:
+        raw = response.read(2_000_001)
+        if len(raw) > 2_000_000:
+            raise ValueError("Слишком большой файл")
+        with Image.open(BytesIO(raw), formats=["JPEG", "PNG", "WEBP"]) as img:
+            if img.width * img.height > 4_000_000:
+                raise ValueError("Слишком большое фото")
+            img.thumbnail((204, 270))
+            thumb = BytesIO()
+            img.convert("RGB").save(thumb, "JPEG", quality=86)
+            return thumb.getvalue()
+
+
+def _photo(item):
+    try:
+        return ImageReader(BytesIO(_download(item.photo)))
+    except (OSError, HTTPException, ValueError, Image.DecompressionBombError):
+        return None
+
+
+def shopping_report(pieces, looks):
+    # Called only by the download button. Never send the user's picture or text.
+    items = list(dict.fromkeys(i for look in looks for i in look.items))
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        photos = dict(zip(items, pool.map(_photo, items)))
+    return report(pieces, looks, photos)
+
+
+def report(pieces, looks, photos=None):
     pdfmetrics.registerFont(TTFont("PT", str(ROOT / "assets/PTSans.ttf")))
     buf = BytesIO()
     doc = canvas.Canvas(buf, pagesize=A4)
@@ -36,20 +71,34 @@ def report(pieces, looks):
         label(744, TITLES[n], 27)
         label(709, "На фото  ·  " + "  /  ".join(f"{p.name} — {p.color}" for p in pieces), 11)
         label(655, observations(pieces), 12)
-        doc.drawImage(ImageReader(BytesIO(collage(look))), 44, 355, 234, 247)
-        y = 585
+        y = label(606, look.reason, 13, "#953b29") - 8
+        show_photos = photos and any(photos.get(item) for item in look.items)
+        if not show_photos:
+            doc.drawImage(ImageReader(BytesIO(collage(look))), 44, 265, 211, 222)
+            label(244, "Схема комплекта", 10, x=92)
         for item in look.items:
-            label(y, item.name, 13, x=302)
+            x = 124 if show_photos else 274
+            if show_photos and photos.get(item):
+                doc.drawImage(photos[item], 44, y - 63, 62, 81, preserveAspectRatio=True)
+            label(y, item.name, 13, x=x)
             doc.setFillColor(HexColor(COLORS[item.color]))
-            doc.circle(307, y - 16, 5, fill=1, stroke=0)
-            label(y - 20, item.color, 11, x=319)
-            y -= 48
-        y = label(319, look.reason, 14, "#953b29") - 10
-        for item in look.items:
-            y = label(y, item.name + "  /  " + item.notes.split(". ")[-1] + ".", 11) - 5
+            doc.circle(x + 4, y - 15, 4, fill=1, stroke=0)
+            label(
+                y - 19, f"{item.color}  /  {item.rating:.1f} из 5  /  {item.feedback}", 10, x=x + 15
+            )
+            label(y - 36, f"Открыть на {item.market}  ·  арт. {item.sku}", 11, "#953b29", x=x)
+            if show_photos:
+                label(y - 52, item.notes.split(". ")[-1] + ".", 10, x=x)
+            doc.linkURL(item.url, (44 if show_photos else x, y - 65, 546, y + 15), relative=0)
+            y -= 91
         for tip in look.tips:
-            y = label(y, tip, 11, "#953b29")
-        label(32, "StyleDNA      /      Цвета на экране могут отличаться от реальных оттенков.", 10)
+            if y > 62:
+                y = label(y, tip[:140], 10, "#953b29")
+        label(
+            32,
+            f"Подборка от {CATALOG_DATE}. Цену, размеры и актуальные оценки смотрите по ссылкам на товары.",
+            10,
+        )
         doc.showPage()
     doc.save()
     return buf.getvalue()

@@ -28,8 +28,16 @@
 .fine{color:#69655b;letter-spacing:1px}
 .muted{color:#666158;font:14px/1.5 PT}
 .swatch{width:13px;height:13px;border-radius:50%;display:inline-block;flex:none;border:1px solid #0001}
-.line{display:flex;align-items:center;gap:9px;padding:8px 0;border-bottom:1px solid var(--rule);font:16px PT}
-.line small{margin-left:auto;color:#736c62;font:14px PT}
+.products{border-top:1px solid var(--rule);margin:8px 0 16px}
+.products a.product{display:flex;align-items:center;gap:14px;padding:12px 0;border-bottom:1px solid var(--rule);text-decoration:none;color:var(--ink);font:16px/1.26 PT,sans-serif;transition:background .16s}
+.products a.product:hover,.products a.product:focus-visible{background:#f2eee6}
+.product img{width:31%;max-width:112px;aspect-ratio:3/4;object-fit:contain;background:#f1eee7;border-radius:4px;flex-shrink:0}
+.product-info{display:flex;flex-direction:column;gap:5px;min-width:0;overflow-wrap:anywhere}
+.product-info strong{font:normal 19px/1.1 Georgia,serif;letter-spacing:-.4px}
+.product-info .shade{display:flex;align-items:center;gap:6px;color:#625f58;font-size:14px}
+.product-info .rating{font-size:15px}
+.product-info .store{color:var(--red);font-weight:bold;font-size:15px}
+.product-info .swatch{width:11px;height:11px}
 .summary{font:18px/1.4 PT;margin:.3rem 0 .4rem}
 .note{padding:16px 18px;background:#f1eee7;border-left:2px solid var(--red);font:17px/1.5 PT}
 .st-key-examples [data-testid=stImage] img {aspect-ratio:2/3;object-fit:cover}
@@ -37,7 +45,6 @@
 .st-key-examples{padding-top:.8rem}
 .fine,.kicker{padding-bottom:9px}
 .muted{margin-bottom:20px}
-.line:last-child{margin-bottom:10px}
 [data-testid=stFileUploaderDropzone]{align-items:center}
 @media(max-width:760px){.mast{padding-bottom:22px!important}.st-key-start{padding-top:18px!important}}
 @media(max-width:760px){.steps{gap:9px;font-size:10px;letter-spacing:0}.brand{font-size:27px}.mast{margin-bottom:0}.st-key-start{padding:0}.headline{font-size:49px}.st-key-examples [data-testid=stHorizontalBlock]{flex-wrap:nowrap}.st-key-examples [data-testid=stColumn]{min-width:0!important}.st-key-examples button p{font-size:14px}.steps span:not(.active){display:none}}

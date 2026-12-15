@@ -1,14 +1,17 @@
+from dataclasses import replace
 from io import BytesIO
 
 import numpy as np
 import pytest
+from PIL import Image
 from pypdf import PdfReader
 
+from src import report as reports
 from src import stylist
 from src.analysis import COLORS, Piece
 from src.art import SHAPES
 from src.report import report
-from src.stylist import CATALOG, recommend, target
+from src.stylist import CATALOG, Filters, recommend, target
 
 PHOTO = [Piece("Верх", "синий", "#232e50", 0.3), Piece("Брюки", "бежевый", "#aa8866", 0.5)]
 
@@ -24,6 +27,58 @@ def test_catalog():
     for g in "wm":
         assert sum(i.gender == g for i in CATALOG) == 60
     assert all(i.shape in SHAPES and i.color in COLORS for i in CATALOG)
+    assert len({(i.market, i.sku) for i in CATALOG}) == len(CATALOG)
+    assert all(Filters().accepts(i) and i.sku in i.url for i in CATALOG)
+    assert all(
+        i.source.startswith("https://www.wildberries.ru/catalog/")
+        for i in CATALOG
+        if i.market == "Wildberries"
+    )
+
+
+@pytest.mark.parametrize("market", ["Ozon", "Wildberries"])
+@pytest.mark.parametrize("gender", ["w", "m"])
+@pytest.mark.parametrize("rating,count", [(4.8, 500), (4.9, 1000), (4.9, 3000)])
+def test_market_filters_persist_on_edit(offline, market, gender, rating, count):
+    filters = Filters(market, rating, count)
+    initial = recommend(gender, PHOTO, filters=filters)
+    updated = recommend(gender, PHOTO, "второй посветлее", initial, 1, filters)
+    assert initial[0] == updated[0] and initial[2] == updated[2]
+    for look in updated:
+        assert look.items
+        assert all(
+            i.market == market and i.rating >= rating and i.count >= count for i in look.items
+        )
+        assert len({i.sku for i in look.items}) == len(look.items)
+
+
+def test_no_lowering_quality():
+    item = CATALOG[0]
+    assert not Filters().accepts(replace(item, count=499))
+    assert not Filters().accepts(replace(item, rating=4.7))
+    assert (
+        replace(item, rating=4.9, count=10000).quality
+        > replace(item, rating=4.8, count=500).quality
+    )
+    with pytest.raises(ValueError):
+        recommend("m", PHOTO, filters=Filters(count=9999999))
+
+
+def test_invalid_product_links():
+    with pytest.raises(ValueError):
+        replace(CATALOG[0], url="https://www.ozon.ru/product/123456789/")
+    with pytest.raises(ValueError):
+        replace(CATALOG[0], photo="https://example.org/not-a-product.png")
+
+
+def test_feedback_labels():
+    assert (
+        replace(next(i for i in CATALOG if i.market == "Ozon"), count=501).feedback == "501 отзыв"
+    )
+    assert (
+        replace(next(i for i in CATALOG if i.market == "Wildberries"), count=1012).feedback
+        == "1 012 оценок"
+    )
 
 
 @pytest.mark.parametrize("gender", ["w", "m"])
@@ -91,8 +146,38 @@ def test_cold_weather(offline):
 
 
 def test_pdf(offline):
-    document = PdfReader(BytesIO(report(PHOTO, recommend("w", PHOTO))))
+    looks = recommend("w", PHOTO)
+    document = PdfReader(BytesIO(report(PHOTO, looks)))
     assert len(document.pages) == 3
-    for page, title in zip(document.pages, stylist.TITLES):
+    for page, title, look in zip(document.pages, stylist.TITLES, looks):
         assert title in page.extract_text()
         assert len(page.images) == 1
+        assert [node.get_object()["/A"]["/URI"] for node in page["/Annots"]] == [
+            i.url for i in look.items
+        ]
+        assert all(i.sku in page.extract_text() for i in look.items)
+
+
+def test_shopping_report(offline, monkeypatch):
+    looks = recommend("m", PHOTO)
+    product = looks[0].items[0]
+    source = BytesIO()
+    Image.new("RGB", (800, 900), "blue").save(source, "PNG")
+
+    def fetch(url, timeout):
+        if url == product.photo:
+            return BytesIO(source.getvalue())
+        raise TimeoutError
+
+    monkeypatch.setattr(reports, "urlopen", fetch)
+    reports._download.cache_clear()
+    try:
+        pdf = PdfReader(BytesIO(reports.shopping_report(PHOTO, looks)))
+        thumb = pdf.pages[0].images[0].image
+        assert thumb.width <= 204 and thumb.height <= 270
+        for page, look in zip(pdf.pages, looks):
+            assert len(page.images) == 1
+            assert ("Схема комплекта" in page.extract_text()) == (product not in look.items)
+            assert len(page["/Annots"]) == len(look.items)
+    finally:
+        reports._download.cache_clear()

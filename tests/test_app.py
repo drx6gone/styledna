@@ -32,10 +32,16 @@ def test_demo_and_undo():
     press(app, "Мужской образ")
     assert app.radio[0].value == "Мужской"
     app.selectbox(key="color0").select("голубой").run()
+    app.radio[1].set_value("Ozon").run()
     app.text_area[0].input("без чёрного").run()
     press(app, "Подобрать три")
     initial = app.session_state["history"][-1][2]
     assert len(initial) == 3
+    cards = "".join(block.value for block in app.markdown if 'class="products"' in block.value)
+    for look in initial:
+        for item in look.items:
+            assert item.market == "Ozon"
+            assert item.url in cards and item.photo in cards and item.feedback in cards
     app.text_input[0].input("второй вариант с джинсами")
     press(app, "Обновить подборку")
     updated = app.session_state["history"][-1][2]
@@ -45,6 +51,7 @@ def test_demo_and_undo():
     assert app.session_state["history"][-1][2] == initial
     press(app, "Вернуться к разбору")
     assert app.selectbox(key="color0").value == "голубой"
+    assert app.radio[1].value == "Ozon"
     assert app.text_area[0].value == "без чёрного"
     assert not app.warning
     press(app, "Выбрать другое фото")

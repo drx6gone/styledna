@@ -1,8 +1,10 @@
 """Rank compatible outfits from confirmed photo labels and cumulative Russian requests."""
 
 import json
+import math
 import re
 from dataclasses import dataclass
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
 
@@ -25,15 +27,81 @@ class Item:
     warmth: int
     fit: str
     notes: str
+    market: str
+    sku: str
+    rating: float
+    count: int
+    url: str
+    photo: str
+    source: str = ""
+
+    def __post_init__(self):
+        if not re.fullmatch(r"[0-9]{6,12}", self.sku):
+            raise ValueError(f"Некорректный артикул {self.sku}")
+        if self.market == "Ozon":
+            valid_url = re.fullmatch(
+                rf"https://www\.ozon\.ru/product/(?:[a-z0-9-]+-)?{self.sku}/", self.url
+            )
+            valid_photo = re.fullmatch(r"https://ir(?:-\d+)?\.ozone\.ru/[^\s]+", self.photo)
+        elif self.market == "Wildberries":
+            valid_url = self.url == f"https://www.wildberries.ru/catalog/{self.sku}/detail.aspx"
+            valid_photo = re.fullmatch(
+                rf"https://basket-\d+\.wbbasket\.ru/vol\d+/part\d+/{self.sku}/images/[^\s]+",
+                self.photo,
+            )
+        else:
+            raise ValueError(f"Неизвестная площадка {self.market}")
+        if not valid_url or not valid_photo:
+            raise ValueError(f"Проверьте ссылку и фото для {self.sku}")
+        if not 0 < self.rating <= 5 or type(self.count) is not int or self.count < 0:
+            raise ValueError(f"Проверьте рейтинг и количество для {self.sku}")
+
+    @property
+    def feedback(self):
+        forms = (
+            ("отзыв", "отзыва", "отзывов")
+            if self.market == "Ozon"
+            else ("оценка", "оценки", "оценок")
+        )
+        last = self.count % 10
+        idx = (
+            2 if 11 <= self.count % 100 <= 14 else 0 if last == 1 else 1 if last in (2, 3, 4) else 2
+        )
+        return f"{self.count:,} {forms[idx]}".replace(",", " ")
+
+    @property
+    def quality(self):
+        # Bound popularity so relevance still takes priority over very large review counts.
+        return 2.5 * (self.rating - 4.8) + min(0.75, 0.3 * math.log10(max(1, self.count / 500)))
 
     @property
     def text(self):
         return f"{self.name}, {self.color}, {self.fit}. {self.notes}"
 
 
-CATALOG = tuple(
-    Item(**row) for row in json.loads((ROOT / "data/catalog.json").read_text(encoding="utf-8"))
-)
+@dataclass(frozen=True)
+class Filters:
+    market: str = "Обе площадки"
+    rating: float = 4.8
+    count: int = 500
+
+    def accepts(self, item):
+        return (
+            (self.market == "Обе площадки" or self.market == item.market)
+            and item.rating >= max(4.8, self.rating)
+            and item.count >= max(500, self.count)
+        )
+
+
+def load_catalog():
+    data = json.loads((ROOT / "data/catalog.json").read_text(encoding="utf-8"))
+    items = tuple(Item(**row) for row in data["products"])
+    if len({(i.market, i.sku) for i in items}) != len(items):
+        raise ValueError("Повторяющиеся артикулы в каталоге")
+    return date.fromisoformat(data["compiled"]).strftime("%d.%m.%Y"), items
+
+
+CATALOG_DATE, CATALOG = load_catalog()
 
 
 @dataclass(frozen=True)
@@ -210,6 +278,10 @@ def preferences(prompt):
 
 
 def matches(item, key):
+    if key == "ботин":
+        return item.shape == "boot"
+    if key == "пиджак" or key == "жакет":
+        return item.shape == "blazer"
     if key == "брюк":
         return item.shape in {"pants", "jeans", "wide", "cargo"}
     if key == "плать":
@@ -236,14 +308,20 @@ def observations(pieces):
     return "Повторите один из оттенков одежды в аксессуарах, чтобы связать детали."
 
 
-def recommend(gender, pieces, prompt="", previous=None, focus=None):
+def recommend(gender, pieces, prompt="", previous=None, focus=None, filters=Filters()):
     banned, wanted, positive = preferences(prompt)
-    pool = [i for i in CATALOG if i.gender == gender and not any(matches(i, k) for k in banned)]
+    pool = [
+        i
+        for i in CATALOG
+        if i.gender == gender and filters.accepts(i) and not any(matches(i, k) for k in banned)
+    ]
     if not (
         any(i.slot == "dress" for i in pool)
         or all(any(i.slot == s for i in pool) for s in ("top", "bottom"))
     ):
-        raise ValueError("После исключений не осталось основы комплекта. Смягчите одно из условий.")
+        raise ValueError(
+            "После исключений и фильтров не осталось основы комплекта. Измените условия или выберите обе площадки."
+        )
     query = positive or " ".join(f"{p.name} {p.color}" for p in pieces)
     similarities = vectors() @ embed([query])[0]
     semantic = dict(zip(CATALOG, similarities))
@@ -285,7 +363,11 @@ def recommend(gender, pieces, prompt="", previous=None, focus=None):
             + "». Показываем доступное сочетание из каталога."
         )
     if not any(i.slot == "shoe" for i in pool):
-        tips.append("Добавьте подходящую обувь вне каталога.")
+        tips.append(
+            "Обуви под выбранные условия нет. Попробуйте другую площадку или измените фильтры."
+        )
+    if not any(i.slot == "extra" for i in pool):
+        tips.append("Подходящих аксессуаров в выборке нет.")
     if cold and not any(i.slot == "layer" for i in pool):
         tips.append("Для прохлады подберите тёплый верхний слой отдельно.")
     results = []
@@ -298,7 +380,7 @@ def recommend(gender, pieces, prompt="", previous=None, focus=None):
         selected = []
 
         def score(item, n=n, selected=selected):
-            value = 7 * float(semantic[item])
+            value = 7 * float(semantic[item]) + item.quality
             value += sum(7 for k in wanted if matches(item, k))
             value += 6 * (item.shape in alternatives)
             value += (2.3, 0.3, 0)[n] * (item.color in palette)
