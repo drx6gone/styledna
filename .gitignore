@@ -1,0 +1,14 @@
+.venv/
+*.py[cod]
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.streamlit/secrets.toml
+.env
+.env.*
+.local/
+*.log
+*.pdf
+.idea/
+.vscode/
+.DS_Store

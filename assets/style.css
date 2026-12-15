@@ -1,0 +1,43 @@
+@font-face{font-family:PT;src:url(data:font/ttf;base64,FONTDATA)}
+:root{--ink:#27261f;--red:#983424;--rule:#d8d3c9}
+[data-testid="stHeader"],#MainMenu,footer,[data-testid="stToolbar"]{display:none}
+[data-testid="stMainBlockContainer"]{max-width:1260px;padding:1.55rem 4.5% 3rem}
+[data-testid="stAppViewContainer"],.stApp,button p,[data-testid="stWidgetLabel"] p{font-family:PT,sans-serif}
+[data-testid="stVerticalBlock"]{gap:.82rem}
+.mast{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--rule);padding:0 0 18px;margin-bottom:1.35rem}
+.brand{font:36px Georgia,serif;letter-spacing:-2px;color:var(--ink)}
+.brand i{color:var(--red)}
+.steps,.kicker,.fine{font:12px PT,sans-serif;letter-spacing:1.8px;text-transform:uppercase}
+.steps{display:flex;gap:28px;color:#77736d;letter-spacing:1.15px}
+.steps .active,.kicker{color:var(--red);font-weight:bold}
+.headline{font:normal clamp(48px,5.25vw,78px)/1.01 Georgia,serif;letter-spacing:-.052em;margin:19px 0 21px}
+.headline i,.sub i{color:var(--red)}
+.intro{max-width:420px;color:#58564f;font:19px/1.45 PT;margin:0 0 11px}
+.sub{font:normal clamp(33px,3vw,49px)/1.08 Georgia,serif;letter-spacing:-1.55px;margin-bottom:8px}
+.outfit{font:26px/1.18 Georgia,serif;margin:7px 0 4px;letter-spacing:-.65px}
+.stButton button,.stDownloadButton button,[data-testid=stFormSubmitButton] button{border-radius:4px;min-height:44px}
+.stButton button p,.stDownloadButton button p{font-size:16px}
+[data-testid=stFileUploaderDropzone]{border:1px dashed #b6aa98;border-radius:4px;background:#f4f1ea;flex-direction:column;justify-content:center;min-height:136px;padding:.85rem}
+[data-testid=stFileUploaderDropzoneInstructions]{display:none}
+[data-testid=stFileUploaderDropzone]::before{content:'Перетащите фото сюда';font:18px PT}
+[data-testid=stFileUploaderDropzone] button{font-size:0;background:transparent;border:0;border-bottom:1px solid var(--red);border-radius:0;padding:0 0 2px;min-height:0;color:var(--red)}
+[data-testid=stFileUploaderDropzone] button::after{content:'Выбрать файл';font:16px PT}
+[data-testid=stImage] img{border-radius:3px}
+[data-testid=stRadio] label p{font-size:17px}
+[data-testid=stRadio] div[role=radiogroup]{gap:30px}
+.fine{color:#69655b;letter-spacing:1px}
+.muted{color:#666158;font:14px/1.5 PT}
+.swatch{width:13px;height:13px;border-radius:50%;display:inline-block;flex:none;border:1px solid #0001}
+.line{display:flex;align-items:center;gap:9px;padding:8px 0;border-bottom:1px solid var(--rule);font:16px PT}
+.line small{margin-left:auto;color:#736c62;font:14px PT}
+.summary{font:18px/1.4 PT;margin:.3rem 0 .4rem}
+.note{padding:16px 18px;background:#f1eee7;border-left:2px solid var(--red);font:17px/1.5 PT}
+.st-key-examples [data-testid=stImage] img {aspect-ratio:2/3;object-fit:cover}
+.st-key-start{padding:1.8rem 1rem 0 0}
+.st-key-examples{padding-top:.8rem}
+.fine,.kicker{padding-bottom:9px}
+.muted{margin-bottom:20px}
+.line:last-child{margin-bottom:10px}
+[data-testid=stFileUploaderDropzone]{align-items:center}
+@media(max-width:760px){.mast{padding-bottom:22px!important}.st-key-start{padding-top:18px!important}}
+@media(max-width:760px){.steps{gap:9px;font-size:10px;letter-spacing:0}.brand{font-size:27px}.mast{margin-bottom:0}.st-key-start{padding:0}.headline{font-size:49px}.st-key-examples [data-testid=stHorizontalBlock]{flex-wrap:nowrap}.st-key-examples [data-testid=stColumn]{min-width:0!important}.st-key-examples button p{font-size:14px}.steps span:not(.active){display:none}}

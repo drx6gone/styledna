@@ -1,0 +1,4 @@
+-r requirements.txt
+pytest==8.4.2
+pypdf==7.4.0
+ruff==0.17.7

@@ -1,0 +1,10 @@
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.8.0+cpu ; sys_platform == "linux" and platform_machine == "x86_64"
+torch==2.8.0 ; sys_platform != "linux" or platform_machine != "x86_64"
+streamlit==1.52.2
+transformers==4.57.3
+numpy==2.2.6
+Pillow==11.3.0
+scikit-learn==1.7.2
+reportlab==4.4.6
+resvg-py==0.5.0
