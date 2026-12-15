@@ -187,6 +187,7 @@ ALTERNATIVES = {
     "туник": "shirt",
 }
 NEG = r"\b(?:без|исключ\w*|убер\w*|убрать|никак\w*|не(?:\s+(?:люблю|хочу|ношу|нрав\w*|использ\w*|нуж\w*|добав\w*))?)\s+"
+PLURAL_STEMS = {"юбок": "юбк", "сумок": "сумк", "курток": "куртк", "туфель": "туфл"}
 
 
 def preferences(prompt):
@@ -198,9 +199,7 @@ def preferences(prompt):
         positive.append(split[0])
         for index, s in enumerate(split):
             for word in re.findall("[а-я]+", s):
-                word = (
-                    word.replace("юбок", "юбк").replace("сумок", "сумк").replace("курток", "куртк")
-                )
+                word = PLURAL_STEMS.get(word, word)
                 stem = next((x for x in (*STEMS, *MISSING) if word.startswith(x)), None)
                 if stem:
                     stem = {"обтяг": "облега", "кожан": "кож", "ремен": "рем", "ремн": "рем"}.get(

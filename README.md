@@ -1,5 +1,7 @@
 # StyleDNA
 
+[![Проверка и публикация](https://github.com/drx6gone/styledna/actions/workflows/ci-cd.yml/badge.svg?branch=main)](https://github.com/drx6gone/styledna/actions/workflows/ci-cd.yml)
+
 Русскоязычный стилист на Streamlit. Приложение разбирает одежду на фотографии, показывает три коллажа и позволяет менять подборку своими словами. Доступны женский и мужской гардеробы. Название стиля знать не нужно.
 
 ## Локальный запуск
@@ -48,18 +50,12 @@ ruff format --check src tests app.py
 
 ## GitHub и Streamlit Community Cloud
 
-В новом репозитории с локальным коммитом в `main` и без `origin` для первой публикации можно использовать GitHub CLI.
-
-```bash
-gh auth login --web --git-protocol https --scopes workflow
-gh repo create styledna --public --source=. --remote=origin --push
-gh run list
-```
-
 [Workflow](.github/workflows/ci-cd.yml) запускает тесты при каждом пользовательском push. Задача публикации зависит от успешного завершения тестов и только для актуального коммита `main` продвигает ветку `deploy`. Используется штатный `GITHUB_TOKEN` с правом записи только на этапе публикации. Ручные коммиты в `deploy` обходят этот процесс.
 
 После первого успешного запуска откройте [Streamlit Community Cloud](https://share.streamlit.io/), подключите GitHub и создайте приложение. Выберите репозиторий `styledna`, ветку **deploy**, файл **app.py** и Python **3.11** в Advanced settings. Нажмите Deploy. Последующие обновления этой ветки подхватываются облаком автоматически.
 
-Для проверки публикации сравните SHA прошедшего тесты коммита и ветки `deploy`. Откройте публичный URL в отдельном браузере и выполните демонстрацию. Для проверки блокировки на учебном репозитории добавьте временно падающий тест в `main`, убедитесь, что задача `publish` пропущена и SHA `deploy` остался прежним, затем уберите тест отдельным коммитом. Успех GitHub Actions подтверждает обновление ветки. Статус сборки приложения проверяется в Streamlit.
+### Проверка условий публикации
 
-Для сдачи приложите ссылку на репозиторий, публичный URL и ссылки на успешный и неуспешный запуски Actions.
+- [Первый запуск](https://github.com/drx6gone/styledna/actions/runs/49649693818) прошёл все 20 исходных тестов и создал ветку `deploy` на коммите `048e298`.
+- [Проверка блокировки](https://github.com/drx6gone/styledna/actions/runs/49650124629) выявила ошибку при обработке «без туфель». Из 21 теста упал один. GitHub пропустил задачу `publish`, и `deploy` осталась на `048e298`. Тест сохранён в наборе для защиты от повторения ошибки.
+- [История запусков](https://github.com/drx6gone/styledna/actions/workflows/ci-cd.yml) показывает тестирование последующих изменений. Для проверки сравните SHA успешного коммита в `main` с веткой [deploy](https://github.com/drx6gone/styledna/tree/deploy). Статус сборки приложения дополнительно проверяется в Streamlit.

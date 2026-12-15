@@ -12,13 +12,13 @@ jobs:
       HF_HUB_DISABLE_XET: "1"
       OMP_NUM_THREADS: "2"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
           cache: pip
           cache-dependency-path: requirements*.txt
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.cache/huggingface/hub
           key: models-${{ runner.os }}-${{ hashFiles('src/analysis.py') }}
@@ -33,7 +33,7 @@ jobs:
       contents: write
     concurrency: styledna-deploy
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Publish only the tested main revision
