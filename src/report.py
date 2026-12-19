@@ -14,7 +14,7 @@ from reportlab.pdfgen import canvas
 
 from .analysis import COLORS
 from .art import collage
-from .stylist import CATALOG_DATE, ROOT, TITLES, observations
+from .stylist import CATALOG_DATE, ROOT, TITLES, Owned, observations
 
 
 @lru_cache(maxsize=128)
@@ -33,6 +33,8 @@ def _download(url):
 
 
 def _photo(item):
+    if isinstance(item, Owned):
+        return None
     try:
         return ImageReader(BytesIO(_download(item.photo)))
     except (OSError, HTTPException, ValueError, Image.DecompressionBombError):
@@ -80,9 +82,14 @@ def report(pieces, looks, photos=None):
             x = 124 if show_photos else 274
             if show_photos and photos.get(item):
                 doc.drawImage(photos[item], 44, y - 63, 62, 81, preserveAspectRatio=True)
-            label(y, item.name, 13, x=x)
+            label(y, item.name[:36] + ("…" if len(item.name) > 36 else ""), 12, x=x)
             doc.setFillColor(HexColor(COLORS[item.color]))
             doc.circle(x + 4, y - 15, 4, fill=1, stroke=0)
+            if isinstance(item, Owned):
+                label(y - 19, item.color, 10, x=x + 15)
+                label(y - 36, "Ваша вещь с фото · уже есть", 11, "#315d4a", x=x)
+                y -= 91
+                continue
             label(
                 y - 19, f"{item.color}  /  {item.rating:.1f} из 5  /  {item.feedback}", 10, x=x + 15
             )

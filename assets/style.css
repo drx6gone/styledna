@@ -33,7 +33,7 @@
 .palette span{width:24px;height:24px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px #0001;margin-left:-4px}
 .rationale{font:17px/1.4 PT;color:#534f47;margin-top:7px}
 .products{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:16px;margin:6px 0 12px}
-.products a.product{display:flex;flex-direction:column;border:1px solid #e4dfd6;border-radius:12px;overflow:hidden;text-decoration:none;background:#fff;color:var(--ink);font:16px/1.26 PT,sans-serif;transition:box-shadow .16s}
+.products .product{display:flex;flex-direction:column;border:1px solid #e4dfd6;border-radius:12px;overflow:hidden;text-decoration:none;background:#fff;color:var(--ink);font:16px/1.26 PT,sans-serif;transition:box-shadow .16s}
 .products a.product:hover,.products a.product:focus-visible{box-shadow:0 5px 16px #47362516;border-color:#bcab98;color:var(--ink)}
 .product .slot{font:bold 12px PT;letter-spacing:1.3px;text-transform:uppercase;padding:10px 14px;color:#625744}
 .product img{width:100%;height:auto;aspect-ratio:3/4;max-height:306px;object-fit:contain;background:#f4f2ee}
@@ -79,3 +79,11 @@
 [data-testid=stFileUploaderDropzone]{align-items:center}
 @media(max-width:760px){.mast{padding-bottom:22px!important}.st-key-start{padding-top:18px!important}}
 @media(max-width:760px){.steps{gap:9px;font-size:10px;letter-spacing:0}.brand{font-size:27px}.mast{margin-bottom:0}.st-key-start{padding:0}.headline{font-size:49px}.st-key-examples [data-testid=stHorizontalBlock]{flex-wrap:nowrap}.st-key-examples [data-testid=stColumn]{min-width:0!important}.st-key-examples button p{font-size:14px}.steps span:not(.active){display:none}}
+
+.products .yours{border:1px solid #6d8b72;background:#f4f8f2}
+.products .yours .slot,.products .yours .store{color:#315d4a;background:#e4ede3}
+.products .yours img{padding:10px}
+.purchase{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:8px 0;border-bottom:1px solid var(--rule);font:16px PT}
+.purchase span{flex:none;color:#315d4a}
+.purchase a{color:var(--ink);text-decoration:none}
+.purchase a:hover{text-decoration:underline}

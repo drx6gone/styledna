@@ -58,3 +58,49 @@ def test_demo_and_undo():
     assert not app.warning
     press(app, "Выбрать другое фото")
     assert "history" not in app.session_state
+
+
+@pytest.mark.integration
+def test_market_is_opt_in(monkeypatch):
+    from src import market
+
+    monkeypatch.delenv("BHAPI_TOKEN", raising=False)
+    calls = []
+    url = "https://market.yandex.ru/card/example/1234567890"
+    photo = "https://avatars.mds.yandex.net/get-mpic/123/example/orig"
+
+    def fetch(method, payload, token):
+        assert token == "demo"
+        calls.append(method)
+        row = {"item_id": "1234567890", "product_url": url, "title": "Футболка базовая"}
+        if method == "search":
+            assert payload["query"].startswith("Футболка мужская")
+            assert "прогулка" not in payload["query"]
+            return {"items": [{**row, "image_url": photo, "rating": 4.9}]}
+        assert payload == {"url": url}
+        return {
+            **row,
+            "main_imgs": [photo],
+            "review_info": {"rating_star": 4.91, "review_count": 691},
+        }
+
+    monkeypatch.setattr(market, "request_data", fetch)
+    app = start()
+    press(app, "Мужской образ")
+    app.radio(key="style_choice").set_value("Спортивный").run()
+    app.text_area[0].input("прогулка в футболке").run()
+    press(app, "Подобрать три")
+    app.toggle(key="use_market").set_value(True).run()
+    app.text_input(key="market_key").input("demo").run()
+    assert not calls
+    press(app, "Найти предложения")
+    assert calls == ["search"]
+    press(app, "Проверить отзывы")
+    assert calls == ["search", "item/detail-by-url"]
+    assert next(b for b in app.button if "Добавить в образ" in b.label).disabled
+    app.checkbox[0].check().run()
+    press(app, "Добавить в образ")
+    assert app.session_state["history"][-1][2][0].items[0].url == url
+    press(app, "Отменить изменение")
+    assert calls == ["search", "item/detail-by-url"]
+    assert app.session_state["history"][-1][2][0].items[0].url != url

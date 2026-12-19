@@ -2,7 +2,7 @@
 
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
@@ -56,6 +56,20 @@ class Piece:
     color: str
     shade: str
     height: float = 0
+    cutout: bytes = field(default=b"", repr=False, compare=False)
+
+
+def cutout(image, region):
+    """Keep only garment pixels from the model mask, in session memory."""
+    mask = Image.fromarray(region.astype("uint8") * 255)
+    box = mask.getbbox()
+    tile = Image.new("RGB", image.size, "#f4f2ee")
+    tile.paste(image, mask=mask)
+    tile = tile.crop(box)
+    tile.thumbnail((360, 450))
+    data = BytesIO()
+    tile.save(data, format="JPEG", quality=88)
+    return data.getvalue()
 
 
 def read_image(raw: bytes) -> Image.Image:
@@ -96,7 +110,9 @@ def describe(image, mask):
             continue
         y = np.where(region)[0]
         color, shade = dominant(rgb[region])
-        pieces.append(Piece(name, color, shade, float(np.ptp(y) / mask.shape[0])))
+        pieces.append(
+            Piece(name, color, shade, float(np.ptp(y) / mask.shape[0]), cutout(image, region))
+        )
         border = region & (
             np.asarray(Image.fromarray(region.astype("uint8")).filter(ImageFilter.MinFilter(5)))
             == 0

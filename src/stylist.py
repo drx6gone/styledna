@@ -9,7 +9,7 @@ from functools import lru_cache
 from heapq import nlargest
 from pathlib import Path
 
-from .analysis import embed
+from .analysis import COLORS, Piece, embed
 
 ROOT = Path(__file__).resolve().parents[1]
 TITLES = ("Мягкое обновление", "Новый силуэт", "Смелый акцент")
@@ -113,10 +113,7 @@ class Item:
             )
         elif self.market == "Яндекс Маркет":
             valid_url = yandex_card(self.url, self.sku)
-            valid_photo = re.fullmatch(
-                r"https://avatars\.mds\.yandex\.(?:net|ru)/get-(?:marketpic|mpic|market)[^\s]*",
-                self.photo,
-            )
+            valid_photo = yandex_photo(self.photo)
         else:
             raise ValueError(f"Неизвестная площадка {self.market}")
         if not valid_url or not valid_photo:
@@ -152,6 +149,7 @@ class Filters:
     market: str = "Все площадки"
     rating: float = 4.8
     count: int = 500
+    capsule: bool = False
 
     def accepts(self, item):
         return (
@@ -159,6 +157,12 @@ class Filters:
             and item.rating >= max(4.8, self.rating)
             and item.count >= max(500, self.count)
         )
+
+
+def yandex_photo(url):
+    return isinstance(url, str) and re.fullmatch(
+        r"https://avatars\.mds\.yandex\.(?:net|ru)/get-(?:marketpic|mpic|market)[^\s]*", url
+    )
 
 
 def yandex_card(url, sku):
@@ -176,12 +180,98 @@ def load_catalog():
 
 
 CATALOG_DATE, CATALOG = load_catalog()
-MARKETS = sorted({item.market for item in CATALOG})
+# Stores with only a few items can contribute to mixed looks.
+MARKETS = sorted(
+    name
+    for name in {i.market for i in CATALOG}
+    if all(
+        {"top", "bottom", "shoe"} <= {i.slot for i in CATALOG if i.market == name and i.gender == g}
+        for g in ("m", "w")
+    )
+)
+
+KINDS = {
+    "tee": "Футболка",
+    "shirt": "Рубашка",
+    "blouse": "Блузка",
+    "knit": "Джемпер",
+    "polo": "Поло",
+    "hoodie": "Худи",
+    "tank": "Топ",
+    "blazer": "Пиджак",
+    "jacket": "Куртка",
+    "trench": "Тренч",
+    "coat": "Пальто",
+    "jeans": "Джинсы",
+    "pants": "Брюки",
+    "wide": "Широкие брюки",
+    "joggers": "Джоггеры",
+    "cargo": "Брюки карго",
+    "leggings": "Легинсы",
+    "shorts": "Шорты",
+    "skirt": "Юбка",
+    "dress": "Платье",
+    "sundress": "Сарафан",
+    "sneaker": "Кроссовки",
+    "loafer": "Лоферы",
+    "boot": "Ботинки",
+    "heel": "Туфли",
+    "bag": "Сумка",
+    "backpack": "Рюкзак",
+    "tote": "Шоппер",
+    "belt": "Ремень",
+    "scarf": "Шарф",
+}
+PIECE_SHAPES = {
+    "Верх": "tee shirt knit polo hoodie tank blouse blazer jacket coat trench",
+    "Брюки": "pants jeans wide joggers cargo leggings shorts",
+    "Юбка": "skirt",
+    "Платье": "dress sundress",
+    "Обувь": "sneaker loafer boot heel",
+    "Сумка": "bag tote backpack",
+    "Ремень": "belt",
+    "Шарф": "scarf",
+}
+
+
+def kind(item):
+    if item.shape == "sneaker" and item.name.startswith("Кеды"):
+        return "Кеды"
+    return KINDS[item.shape]
+
+
+@dataclass(frozen=True)
+class Owned:
+    piece: Piece
+    shape: str
+
+    def __post_init__(self):
+        if self.shape not in PIECE_SHAPES[self.piece.name].split():
+            raise ValueError("Уточните тип вещи на фото.")
+
+    @property
+    def name(self):
+        return KINDS[self.shape]
+
+    @property
+    def slot(self):
+        return next(i.slot for i in CATALOG if i.shape == self.shape)
+
+    @property
+    def color(self):
+        return self.piece.color
+
+    @property
+    def formality(self):
+        return next(i.formality for i in CATALOG if i.shape == self.shape)
+
+    fit = ""
+    notes = "Уже в вашем гардеробе"
 
 
 @dataclass(frozen=True)
 class Look:
-    items: tuple[Item, ...]
+    items: tuple[Item | Owned, ...]
     reason: str
     tips: tuple[str, ...]
     style: str | None = None
@@ -449,7 +539,7 @@ def styling_tip(style, shapes, default):
     return default
 
 
-def assemble(pool, score, include_layer, prefer_dress, used_looks):
+def assemble(pool, score, include_layer, prefer_dress, used_looks, required):
     """Keep promising combinations at each slot, including dress-only bases."""
     groups = {
         slot: [i for i in pool if i.slot == slot]
@@ -478,9 +568,9 @@ def assemble(pool, score, include_layer, prefer_dress, used_looks):
                 if compatibility((*items, i)) is not None:
                     options.append(((*items, i), value + values[i]))
             # An optional layer or bag must never displace compatible shoes.
-            if slot != "shoe" or not groups[slot]:
+            if slot not in required and (slot != "shoe" or not groups[slot]):
                 options.append((items, value - 10 if groups[slot] else value))
-        if options:
+        if options or slot in required:
             choices = nlargest(40, options, key=rank)
     if not choices:
         raise ValueError("Нет совместимых вещей. Попробуйте изменить стиль или фильтры.")
@@ -488,13 +578,47 @@ def assemble(pool, score, include_layer, prefer_dress, used_looks):
     return max(fresh or choices, key=rank)[0]
 
 
-def recommend(gender, pieces, prompt="", previous=None, focus=None, filters=Filters()):
+def palette_score(item, pieces, variant):
+    """Compare actual mask colours with the catalog, including within a colour family."""
+    rgb = bytes.fromhex(COLORS[item.color][1:])
+    distances = [math.dist(rgb, bytes.fromhex(p.shade[1:])) for p in pieces]
+    distance = min(distances, default=200)
+    if variant == 2 and item.slot in {"top", "layer", "extra"}:
+        return min(1.6, distance / 120)
+    return (2.4 if variant == 0 else 1.4) * max(0, 1 - distance / 120)
+
+
+def relevance(pool, query):
+    # Compare each piece with alternatives in its own category. Raw cosine
+    # values are close together for short descriptions in the same language.
+    scores = dict(zip(CATALOG, vectors() @ embed([query])[0]))
+    result = {}
+    for slot in {i.slot for i in pool}:
+        group = [i for i in pool if i.slot == slot and i in scores]
+        if not group:
+            continue
+        mean = sum(float(scores[i]) for i in group) / len(group)
+        for item in group:
+            result[item] = max(-3, min(3, 18 * (float(scores[item]) - mean)))
+    return result
+
+
+def recommend(
+    gender, pieces, prompt="", previous=None, focus=None, filters=Filters(), owned=None, swap=None
+):
     banned, wanted, positive = preferences(prompt)
     style = detect_style(positive)
     profile = STYLES.get(style)
     allowed = set(profile.shapes.split()) if profile else None
     cold = bool(re.search("прохлад|холод|зим|осен|теплее|ветер|дожд", positive))
     hot = not cold and bool(re.search("жар|летн|лето|мор[ея]|пляж", positive))
+    workout = bool(re.search("трениров|для бега|в зал", positive))
+    if owned and (
+        any(matches(owned, k) for k in banned) or (allowed and owned.shape not in allowed)
+    ):
+        raise ValueError(
+            f"Вещь с фото «{owned.name}» не подходит под эти условия. Измените стиль или снимите выбор вещи."
+        )
     pool = [
         i
         for i in CATALOG
@@ -502,6 +626,7 @@ def recommend(gender, pieces, prompt="", previous=None, focus=None, filters=Filt
         and filters.accepts(i)
         and not any(matches(i, k) for k in banned)
         and (not allowed or i.shape in allowed)
+        and not (workout and i.shape in {"cargo", "jeans", "tote"})
         and not (
             style is None
             and "вечер" in positive
@@ -514,11 +639,7 @@ def recommend(gender, pieces, prompt="", previous=None, focus=None, filters=Filt
         and not (i.shape == "scarf" and not cold and "шарф" not in wanted)
     ]
     # A casual fallback is only appropriate for a walk, never for a workout.
-    if (
-        style == SPORT
-        and not any(i.slot == "bottom" for i in pool)
-        and not re.search("трениров|для бега|в зал", positive)
-    ):
+    if style == SPORT and not any(i.slot == "bottom" for i in pool) and not workout:
         pool.extend(
             i
             for i in CATALOG
@@ -527,6 +648,23 @@ def recommend(gender, pieces, prompt="", previous=None, focus=None, filters=Filt
             and filters.accepts(i)
             and not any(matches(i, k) for k in banned)
         )
+    fixed = {owned.slot: owned} if owned else {}
+    if swap is not None:
+        current = previous[focus].items
+        if swap not in current or isinstance(swap, Owned):
+            raise ValueError("Можно заменить только товар в выбранном образе.")
+        fixed.update({i.slot: i for i in current if i != swap})
+        pool = [i for i in pool if i.slot == swap.slot and i != swap]
+    for slot, fixed_item in fixed.items():
+        excluded = (
+            {"dress", "top", "bottom"}
+            if slot == "dress"
+            else {slot, "dress"}
+            if slot in ("top", "bottom")
+            else {slot}
+        )
+        pool = [i for i in pool if i.slot not in excluded]
+        pool.append(fixed_item)
     if not (
         any(i.slot == "dress" for i in pool)
         or all(any(i.slot == s for i in pool) for s in ("top", "bottom"))
@@ -535,8 +673,11 @@ def recommend(gender, pieces, prompt="", previous=None, focus=None, filters=Filt
             "После исключений и фильтров не осталось основы комплекта. Измените стиль, пожелания или фильтры."
         )
     query = positive or " ".join(f"{p.name} {p.color}" for p in pieces)
-    similarities = vectors() @ embed([query])[0]
-    semantic = dict(zip(CATALOG, similarities))
+    if profile:
+        query += ". " + profile.hint
+    if owned:
+        query += f". С чем носить {owned.name}, цвет {owned.color}"
+    semantic = relevance(pool, query)
 
     def has(pattern):
         return bool(re.search(pattern, positive))
@@ -602,7 +743,17 @@ def recommend(gender, pieces, prompt="", previous=None, focus=None, filters=Filt
             continue
 
         def score(item, n=n):
-            value = 7 * float(semantic[item]) + item.quality
+            if item.slot in fixed:
+                return 0
+            value = semantic[item] + item.quality
+            value += palette_score(item, [owned.piece] if owned else pieces, n)
+            if (
+                legs
+                and item.slot == "shoe"
+                and "bottom" in fixed
+                and fixed["bottom"].color == item.color
+            ):
+                value += 4
             value += sum(22 for k in wanted if matches(item, k))
             value += 6 * (item.shape in alternatives)
             value += (2.3, 0.3, 0)[n] * (item.color in palette)
@@ -635,8 +786,9 @@ def recommend(gender, pieces, prompt="", previous=None, focus=None, filters=Filt
             goal = profile.formality if profile else 2 if smart else 0 if casual else (1, 2, 0)[n]
             value -= abs(item.formality - goal) * 1.1
             if style == SPORT:
+                value += 5 * (n == 0 and not hot and item.shape == "joggers")
                 value += 3 * (item.shape in {"joggers", "leggings", "backpack"})
-                value += 4 * matches(item, "кроссов")
+                value += (10 if n == 0 or workout else 4) * matches(item, "кроссов")
                 value += 4 * (
                     item.shape == ("shorts" if hot else "hoodie" if cold or n == 1 else "tee")
                 )
@@ -650,7 +802,11 @@ def recommend(gender, pieces, prompt="", previous=None, focus=None, filters=Filt
                 value += 2 * (item.color in {"белый", "молочный", "чёрный", "серый", "графитовый"})
             if previous and focus is not None and item in previous[n].items:
                 value += 1.2
-            return value - 3.4 * (item in used) - 1.5 * any(i.shape == item.shape for i in used)
+            if filters.capsule and item.slot in {"shoe", "extra", "layer"}:
+                # Reuse an accessory only if it survives the same outfit constraints.
+                return value + 11 * (item in used)
+            repeat = 4 if item.slot in {"top", "bottom"} else 1.5
+            return value - 3.4 * (item in used) - repeat * any(i.shape == item.shape for i in used)
 
         want_separates = any(
             matches(i, k)
@@ -691,7 +847,16 @@ def recommend(gender, pieces, prompt="", previous=None, focus=None, filters=Filt
             )
             or (not hot and n != 0 and style != SPORT)
         )
-        selected = assemble(pool, score, layer, dress_bonus, used_looks)
+        required = set(fixed)
+        if swap:
+            required.add(swap.slot)
+        selected = assemble(
+            pool, score, layer or "layer" in required, dress_bonus, used_looks, required
+        )
+        if not required.issubset({i.slot for i in selected}):
+            raise ValueError(
+                "Не нашлось совместимой замены. Остальные вещи оставлены без изменений."
+            )
         used.update(selected)
         used_looks.add(selected)
         kept = next((i.color for i in selected if i.color in palette), None)
@@ -718,6 +883,16 @@ def recommend(gender, pieces, prompt="", previous=None, focus=None, filters=Filt
         reason += f" {detail}."
         notes = tips.copy()
         reason = styling_tip(style, {i.shape for i in selected}, reason)
+        if owned:
+            paired = next((i for i in selected if i != owned and i.color == owned.color), None)
+            link = (
+                f"Тот же оттенок в комплекте — {kind(paired).lower()}."
+                if paired
+                else "Остальные вещи добавляют цветовой контраст."
+            )
+            reason = f"С фото — {owned.name.lower()} ({owned.color}). {link} " + styling_tip(
+                style, {i.shape for i in selected}, "" if key == owned else detail + "."
+            )
         if not any(i.slot == "shoe" for i in selected) and any(i.slot == "shoe" for i in pool):
             notes.append("В выбранном магазине нет совместимой обуви к этой основе.")
         results.append(Look(selected, reason, tuple(notes), style))

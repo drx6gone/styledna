@@ -250,3 +250,64 @@ def test_sports_fallback(offline):
     assert all("джинсы" in " ".join(look.tips) for look in looks)
     with pytest.raises(ValueError):
         recommend("w", PHOTO, "спорт на тренировку", filters=Filters("Wildberries"))
+
+
+@pytest.mark.parametrize(
+    "name,shape,style",
+    [
+        ("Верх", "tee", "спорт"),
+        ("Брюки", "pants", "олд мани"),
+        ("Верх", "blazer", "деловой"),
+        ("Обувь", "sneaker", "спорт"),
+        ("Сумка", "bag", "минимализм"),
+        ("Платье", "dress", "деловой"),
+    ],
+)
+def test_keep_item(offline, name, shape, style):
+    own = stylist.Owned(Piece(name, "белый", "#ffffff"), shape)
+    looks = recommend("w", PHOTO, style, owned=own)
+    for look in looks:
+        assert own in look.items
+        assert sum(i.slot == own.slot for i in look.items) == 1
+        assert stylist.compatibility(look.items) is not None
+    pdf = PdfReader(BytesIO(report(PHOTO, looks)))
+    for page, look in zip(pdf.pages, looks):
+        assert "Ваша вещь" in page.extract_text()
+        assert len(page["/Annots"]) == len(look.items) - 1
+
+
+def test_owned_conflict(offline):
+    own = stylist.Owned(PHOTO[0], "shirt")
+    with pytest.raises(ValueError, match="с фото"):
+        recommend("m", PHOTO, "Спортивный", owned=own)
+    with pytest.raises(ValueError, match="с фото"):
+        recommend("m", PHOTO, "без рубашки", owned=own)
+
+
+@pytest.mark.parametrize("gender", ["w", "m"])
+def test_swap_only_one(offline, gender):
+    own = stylist.Owned(PHOTO[0], "tee")
+    looks = recommend(gender, PHOTO, "спорт", owned=own)
+    old = next(i for i in looks[0].items if i.slot == "bottom")
+    updated = recommend(gender, PHOTO, "спорт", looks, 0, owned=own, swap=old)
+    assert looks[1:] == updated[1:]
+    assert set(looks[0].items) - set(updated[0].items) == {old}
+    assert [i.slot for i in looks[0].items] == [i.slot for i in updated[0].items]
+    assert own in updated[0].items
+
+
+def test_palette_uses_pixels():
+    white = next(i for i in CATALOG if i.color == "белый")
+    near = Piece("Верх", "белый", "#fafafa")
+    off = Piece("Верх", "белый", "#dedede")
+    assert stylist.palette_score(white, [near], 0) > stylist.palette_score(white, [off], 0)
+
+
+@pytest.mark.parametrize("gender", ["w", "m"])
+def test_capsule(offline, gender):
+    normal = recommend(gender, PHOTO, "спорт")
+    capsule = recommend(gender, PHOTO, "спорт", filters=Filters(capsule=True))
+    assert len({i for look in capsule for i in look.items}) < len(
+        {i for look in normal for i in look.items}
+    )
+    assert len({look.items for look in capsule}) == 3

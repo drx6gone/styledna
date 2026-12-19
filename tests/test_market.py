@@ -63,3 +63,32 @@ def test_review_drafts(monkeypatch, changes):
         assert item.market == "Яндекс Маркет" and item.shape == CATALOG[0].shape
         assert item.feedback == "501 отзыв" and Filters().accepts(item)
         assert not Filters("Ozon").accepts(item)
+
+
+def test_market_search(monkeypatch):
+    item = next(i for i in CATALOG if i.gender == "m" and i.shape == "tee" and i.color == "чёрный")
+    phrase = market.search_phrase(item)
+    assert phrase == "Футболка мужская чёрная"
+    row = {
+        "item_id": SKU,
+        "product_url": URL,
+        "image_url": PHOTO,
+        "title": "Футболка чёрная",
+        "price": 850.0,
+        "currency": "RUB",
+        "price_type": "yandex_pay",
+        "rating": 4.8,
+    }
+
+    def fetch(method, payload, token):
+        assert method == "search" and payload["query"] == phrase and token == "demo"
+        return {"items": [row, row, None, dict(row, product_url="https://invalid.invalid/")]}
+
+    monkeypatch.setattr(market, "request_data", fetch)
+    (offer,) = market.search(phrase, "demo")
+    assert offer.price == "850 ₽ с Яндекс Пэй"
+    assert market.rank_offers([offer], item, "спорт", Filters(rating=4.9)) == []
+    assert not market.relevant_title("Футболка детская", item)
+    assert not market.relevant_title("Футболка женская", item)
+    assert not market.relevant_title("Ремень", item)
+    assert market.relevant_title("Футболка для мужчин", item)
