@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from datetime import date
 from functools import lru_cache
+from heapq import nlargest
 from pathlib import Path
 
 from .analysis import embed
@@ -14,6 +15,67 @@ ROOT = Path(__file__).resolve().parents[1]
 TITLES = ("Мягкое обновление", "Новый силуэт", "Смелый акцент")
 LIGHT = {"молочный", "бежевый", "белый", "голубой", "розовый", "сиреневый"}
 ACCENTS = {"бордовый", "красный", "зелёный", "терракотовый", "розовый", "сиреневый"}
+
+
+@dataclass(frozen=True)
+class Style:
+    pattern: str
+    shapes: str
+    formality: int
+    hint: str
+
+
+SPORT = "Спортивный"
+OLD = "Олд мани"
+STREET = "Стритвир"
+MINIMAL = "Минимализм"
+STYLES = {
+    SPORT: Style(
+        r"спорт\w*|атлежер|athleisure|sport\w*|на тренировку|для бега|в зал",
+        "tee tank hoodie joggers shorts leggings cargo jacket sneaker backpack tote",
+        0,
+        "Мягкий верх, свободное движение и спортивная обувь",
+    ),
+    OLD: Style(
+        r"олд[ -]?мани|old[ -]?money|тихая роскошь",
+        "shirt knit polo blouse pants wide skirt blazer trench coat loafer boot belt bag scarf",
+        2,
+        "Трикотаж, классический крой и спокойные оттенки",
+    ),
+    "Кэжуал": Style(
+        r"к[еэ]жуал\w*|casual|повседнев\w*",
+        "tee shirt polo knit jeans pants wide shorts skirt jacket trench coat sneaker boot loafer tote bag belt scarf",
+        1,
+        "Простые вещи на каждый день с удобной обувью",
+    ),
+    STREET: Style(
+        r"стрит[ -]?(?:вир|стайл)\w*|street[ -]?(?:wear|style)|уличн\w*",
+        "tee tank hoodie jeans wide cargo joggers jacket sneaker backpack tote",
+        0,
+        "Свободный силуэт, объёмный низ и кеды",
+    ),
+    MINIMAL: Style(
+        r"минимал\w*|minimal\w*",
+        "tee tank shirt knit pants wide skirt dress blazer trench coat loafer boot sneaker belt bag tote",
+        1,
+        "Лаконичный крой и сдержанная палитра",
+    ),
+    "Деловой": Style(
+        r"делов\w*|офис\w*|бизнес[ -]?стил\w*|business|собеседован\w*",
+        "shirt blouse knit pants wide skirt dress blazer coat trench heel loafer boot belt bag scarf",
+        2,
+        "Структурированный верх и строгие линии",
+    ),
+}
+
+
+def detect_style(text):
+    hits = [
+        (match.start(), name)
+        for name, spec in STYLES.items()
+        for match in re.finditer(r"\b(?:" + spec.pattern + r")\b", text)
+    ]
+    return max(hits)[1] if hits else None
 
 
 @dataclass(frozen=True)
@@ -49,6 +111,12 @@ class Item:
                 rf"https://basket-\d+\.wbbasket\.ru/vol\d+/part\d+/{self.sku}/images/[^\s]+",
                 self.photo,
             )
+        elif self.market == "Яндекс Маркет":
+            valid_url = yandex_card(self.url, self.sku)
+            valid_photo = re.fullmatch(
+                r"https://avatars\.mds\.yandex\.(?:net|ru)/get-(?:marketpic|mpic|market)[^\s]*",
+                self.photo,
+            )
         else:
             raise ValueError(f"Неизвестная площадка {self.market}")
         if not valid_url or not valid_photo:
@@ -60,7 +128,7 @@ class Item:
     def feedback(self):
         forms = (
             ("отзыв", "отзыва", "отзывов")
-            if self.market == "Ozon"
+            if self.market != "Wildberries"
             else ("оценка", "оценки", "оценок")
         )
         last = self.count % 10
@@ -81,16 +149,22 @@ class Item:
 
 @dataclass(frozen=True)
 class Filters:
-    market: str = "Обе площадки"
+    market: str = "Все площадки"
     rating: float = 4.8
     count: int = 500
 
     def accepts(self, item):
         return (
-            (self.market == "Обе площадки" or self.market == item.market)
+            (self.market == "Все площадки" or self.market == item.market)
             and item.rating >= max(4.8, self.rating)
             and item.count >= max(500, self.count)
         )
+
+
+def yandex_card(url, sku):
+    return re.fullmatch(r"[0-9]{6,12}", sku) and re.fullmatch(
+        rf"https://market\.yandex\.ru/card/[\w%-]+/{sku}/?(?:\?[^\s#]*)?", url
+    )
 
 
 def load_catalog():
@@ -102,6 +176,7 @@ def load_catalog():
 
 
 CATALOG_DATE, CATALOG = load_catalog()
+MARKETS = sorted({item.market for item in CATALOG})
 
 
 @dataclass(frozen=True)
@@ -109,6 +184,7 @@ class Look:
     items: tuple[Item, ...]
     reason: str
     tips: tuple[str, ...]
+    style: str | None = None
 
 
 @lru_cache(maxsize=1)
@@ -133,6 +209,9 @@ def target(text):
 
 # Stems cover case endings in common wardrobe requests.
 STEMS = [
+    "джоггер",
+    "легин",
+    "рюкзак",
     "каблу",
     "юбк",
     "плать",
@@ -278,12 +357,14 @@ def preferences(prompt):
 
 
 def matches(item, key):
+    if key == "каблу":
+        return item.shape == "heel"
     if key == "ботин":
         return item.shape == "boot"
     if key == "пиджак" or key == "жакет":
         return item.shape == "blazer"
     if key == "брюк":
-        return item.shape in {"pants", "jeans", "wide", "cargo"}
+        return item.shape in {"pants", "jeans", "wide", "cargo", "joggers", "leggings"}
     if key == "плать":
         return item.slot == "dress"
     if key == "сумк":
@@ -308,19 +389,150 @@ def observations(pieces):
     return "Повторите один из оттенков одежды в аксессуарах, чтобы связать детали."
 
 
+def compatibility(items):
+    """Score the whole outfit. Reject clashing dress codes before ranking."""
+    shapes = {i.shape for i in items}
+    if "shorts" in shapes and shapes & {"coat", "scarf", "boot", "hoodie", "blazer"}:
+        return None
+    if shapes & {"joggers", "leggings", "cargo", "hoodie", "backpack"} and shapes & {
+        "heel",
+        "blazer",
+        "loafer",
+        "blouse",
+        "belt",
+        "bag",
+        "dress",
+        "skirt",
+        "trench",
+    }:
+        return None
+    if shapes & {"joggers", "leggings"} and shapes & {"shirt", "knit", "boot", "coat"}:
+        return None
+    if "dress" in shapes and "jacket" in shapes:
+        return None
+    if any(i.name.startswith("Кроссовки") for i in items) and shapes & {
+        "dress",
+        "skirt",
+        "blazer",
+        "blouse",
+        "bag",
+        "pants",
+    }:
+        return None
+    colors = {i.color for i in items}
+    spread = max(i.formality for i in items) - min(i.formality for i in items)
+    score = -3 * (spread == 2) - 3 * max(0, len(colors) - 3)
+    score -= 5 * max(0, len(colors & ACCENTS) - 1)
+    shoe = next((i for i in items if i.slot == "shoe"), None)
+    if shoe:
+        score += 1.6 * any(i != shoe and i.color == shoe.color for i in items)
+    return score
+
+
+def styling_tip(style, shapes, default):
+    if style == SPORT:
+        if "shorts" in shapes:
+            return "Шорты оставляют пространство для движения. Верх можно заправить спереди, чтобы обозначить талию."
+        if "leggings" in shapes:
+            return "Облегающие легинсы уравновешивает свободный верх. Оставьте его навыпуск."
+        if {"joggers", "sneaker"} <= shapes:
+            detail = (
+                "Объёмное худи поддерживает свободную посадку брюк."
+                if "hoodie" in shapes
+                else "Для более чёткой линии талии заправьте верх спереди."
+            )
+            return "Манжеты джоггеров открывают обувь. " + detail
+    if style == OLD and "loafer" in shapes:
+        if "polo" in shapes:
+            return "Воротник поло и лоферы задают классический тон. Заправьте поло, чтобы подчеркнуть линию талии."
+        return "Лоферы поддерживают классический силуэт. Оставьте линию обуви открытой, чтобы низ выглядел аккуратно."
+    return default
+
+
+def assemble(pool, score, include_layer, prefer_dress, used_looks):
+    """Keep promising combinations at each slot, including dress-only bases."""
+    groups = {
+        slot: [i for i in pool if i.slot == slot]
+        for slot in ("top", "bottom", "dress", "layer", "shoe", "extra")
+    }
+    values = {i: score(i) for i in pool}
+
+    def rank(entry):
+        items, value = entry
+        return value + compatibility(items)
+
+    bases = [
+        ((a, b), (values[a] + values[b]) / 2)
+        for a in groups["top"]
+        for b in groups["bottom"]
+        if compatibility((a, b)) is not None
+    ]
+    bases.extend(((d,), values[d] + prefer_dress) for d in groups["dress"])
+    choices = nlargest(40, bases, key=rank)
+    for slot in ("layer", "shoe", "extra"):
+        if slot == "layer" and not include_layer:
+            continue
+        options = []
+        for items, value in choices:
+            for i in groups[slot]:
+                if compatibility((*items, i)) is not None:
+                    options.append(((*items, i), value + values[i]))
+            # An optional layer or bag must never displace compatible shoes.
+            if slot != "shoe" or not groups[slot]:
+                options.append((items, value - 10 if groups[slot] else value))
+        if options:
+            choices = nlargest(40, options, key=rank)
+    if not choices:
+        raise ValueError("Нет совместимых вещей. Попробуйте изменить стиль или фильтры.")
+    fresh = [x for x in choices if x[0] not in used_looks]
+    return max(fresh or choices, key=rank)[0]
+
+
 def recommend(gender, pieces, prompt="", previous=None, focus=None, filters=Filters()):
     banned, wanted, positive = preferences(prompt)
+    style = detect_style(positive)
+    profile = STYLES.get(style)
+    allowed = set(profile.shapes.split()) if profile else None
+    cold = bool(re.search("прохлад|холод|зим|осен|теплее|ветер|дожд", positive))
+    hot = not cold and bool(re.search("жар|летн|лето|мор[ея]|пляж", positive))
     pool = [
         i
         for i in CATALOG
-        if i.gender == gender and filters.accepts(i) and not any(matches(i, k) for k in banned)
+        if i.gender == gender
+        and filters.accepts(i)
+        and not any(matches(i, k) for k in banned)
+        and (not allowed or i.shape in allowed)
+        and not (
+            style is None
+            and "вечер" in positive
+            and matches(i, "кроссов")
+            and "кроссов" not in wanted
+        )
+        and not (style in (MINIMAL, OLD) and i.color in ACCENTS)
+        and not (hot and (i.warmth >= 2 or i.shape in {"coat", "scarf", "hoodie", "boot"}))
+        and not (cold and i.shape in {"shorts", "sundress"})
+        and not (i.shape == "scarf" and not cold and "шарф" not in wanted)
     ]
+    # A casual fallback is only appropriate for a walk, never for a workout.
+    if (
+        style == SPORT
+        and not any(i.slot == "bottom" for i in pool)
+        and not re.search("трениров|для бега|в зал", positive)
+    ):
+        pool.extend(
+            i
+            for i in CATALOG
+            if i.gender == gender
+            and i.shape == "jeans"
+            and filters.accepts(i)
+            and not any(matches(i, k) for k in banned)
+        )
     if not (
         any(i.slot == "dress" for i in pool)
         or all(any(i.slot == s for i in pool) for s in ("top", "bottom"))
     ):
         raise ValueError(
-            "После исключений и фильтров не осталось основы комплекта. Измените условия или выберите обе площадки."
+            "После исключений и фильтров не осталось основы комплекта. Измените стиль, пожелания или фильтры."
         )
     query = positive or " ".join(f"{p.name} {p.color}" for p in pieces)
     similarities = vectors() @ embed([query])[0]
@@ -332,8 +544,6 @@ def recommend(gender, pieces, prompt="", previous=None, focus=None, filters=Filt
     relax = has("свобод|расслаб|простор|оверсайз|удоб")
     smart = has("офис|делов|собесед|торжеств|дорог|дороже|театр|элегант|строг|делов|представит")
     casual = has("отпуск|прогул|спорт|повседнев|неформальн")
-    cold = has("прохлад|холод|зим|осен|теплее|ветер|дожд")
-    hot = has("жар|летн|лето|мор[ея]|пляж")
     light = has("светл|пастел")
     waist = has("тал[иь]")
     legs = has("удлин|вытян|длинн.+ног")
@@ -353,6 +563,16 @@ def recommend(gender, pieces, prompt="", previous=None, focus=None, filters=Filt
     missing = [k for k in sorted(wanted) if not any(matches(i, k) for i in pool)]
     alternatives = {ALTERNATIVES[k] for k in missing if k in ALTERNATIVES}
     tips = []
+    if style == SPORT and any(i.shape == "jeans" for i in pool):
+        tips.append(
+            "Спортивных брюк по этим условиям нет. Для городской прогулки предложены джинсы."
+        )
+    if (
+        style == SPORT
+        and not any(matches(i, "кроссов") for i in pool)
+        and "кроссов" not in banned | wanted
+    ):
+        tips.append("Кроссовок по этим условиям нет. Кеды подойдут для прогулки.")
     if missing:
         tips.append(
             "Поищите отдельно по запросу «"
@@ -371,17 +591,19 @@ def recommend(gender, pieces, prompt="", previous=None, focus=None, filters=Filt
     if cold and not any(i.slot == "layer" for i in pool):
         tips.append("Для прохлады подберите тёплый верхний слой отдельно.")
     results = []
-    used = set()
+    used_looks = {
+        l.items for idx, l in enumerate(previous or ()) if focus is not None and idx != focus
+    }
+    used = {i for outfit in used_looks for i in outfit}
     for n in range(3):
         if focus is not None and previous and n != focus:
             results.append(previous[n])
             used.update(previous[n].items)
             continue
-        selected = []
 
-        def score(item, n=n, selected=selected):
+        def score(item, n=n):
             value = 7 * float(semantic[item]) + item.quality
-            value += sum(7 for k in wanted if matches(item, k))
+            value += sum(22 for k in wanted if matches(item, k))
             value += 6 * (item.shape in alternatives)
             value += (2.3, 0.3, 0)[n] * (item.color in palette)
             value += (3, 0, 0)[n] * (worn.get(item.slot) == item.color)
@@ -410,85 +632,78 @@ def recommend(gender, pieces, prompt="", previous=None, focus=None, filters=Filt
                 * ("объем" in positive and "бедр" in positive)
                 * (item.shape in {"wide", "cargo", "skirt"})
             )
-            goal = 2 if smart else 0 if casual else (1, 2, 0)[n]
+            goal = profile.formality if profile else 2 if smart else 0 if casual else (1, 2, 0)[n]
             value -= abs(item.formality - goal) * 1.1
-            if selected:
-                value -= 0.8 * abs(item.formality - selected[0].formality)
-                accents = {x.color for x in selected if x.color in ACCENTS}
-                if accents and item.color in ACCENTS and item.color not in accents:
-                    value -= 3
-                if item.slot == "shoe" and any(
-                    x.slot in ("bottom", "dress") and x.color == item.color for x in selected
-                ):
-                    value += 3 if legs else 0.6
-                if item.slot == "extra" and item.color in {x.color for x in selected}:
-                    value += 1
+            if style == SPORT:
+                value += 3 * (item.shape in {"joggers", "leggings", "backpack"})
+                value += 4 * matches(item, "кроссов")
+                value += 4 * (
+                    item.shape == ("shorts" if hot else "hoodie" if cold or n == 1 else "tee")
+                )
+                value -= 4 * (item.shape == "shorts" and not hot and n != 2)
+            if style == OLD:
+                value += 3 * (item.shape in {"polo", "knit", "loafer", "pants", "blazer"})
+                value += 1.5 * (item.color in LIGHT | {"синий", "шоколадный"})
+            if style == STREET:
+                value += 3 * (item.shape in {"hoodie", "jeans", "cargo", "wide", "backpack"})
+            if style == MINIMAL:
+                value += 2 * (item.color in {"белый", "молочный", "чёрный", "серый", "графитовый"})
             if previous and focus is not None and item in previous[n].items:
                 value += 1.2
-            return value - 3.4 * (item in used) - 1.0 * any(i.shape == item.shape for i in used)
+            return value - 3.4 * (item in used) - 1.5 * any(i.shape == item.shape for i in used)
 
-        def best(slot):
-            return max((i for i in pool if i.slot == slot), key=score, default=None)
-
-        dress = best("dress")
-        top, bottom = best("top"), best("bottom")
         want_separates = any(
             matches(i, k)
-            for k in wanted
             for i in pool
             if i.slot in ("bottom", "top")
-            and k in ("брюк", "юбк", "джинс", "рубаш", "футболк", "блуз", "джемпер", "поло")
+            for k in wanted
+            if k
+            in {
+                "брюк",
+                "юбк",
+                "джинс",
+                "рубаш",
+                "футболк",
+                "блуз",
+                "джемпер",
+                "поло",
+                "худи",
+                "шорт",
+                "топ",
+            }
         )
-        if dress and (
-            not top
-            or not bottom
-            or (
-                not want_separates
-                and (
-                    "плать" in wanted
-                    or score(dress) + (2 if (n == 1 or (not n and "dress" in worn)) else -2)
-                    > (score(top) + score(bottom)) / 2
-                )
+        dress_bonus = (
+            -12
+            if want_separates
+            else 12
+            if "плать" in wanted
+            else 2
+            if (n == 1 or (not n and "dress" in worn))
+            else -2
+        )
+        layer = (
+            cold
+            or shoulders
+            or any(
+                i.slot == "layer"
+                and (i.shape in alternatives or any(matches(i, k) for k in wanted))
+                for i in pool
             )
-        ):
-            selected.append(dress)
-        else:
-            selected.append(top)
-            selected.append(best("bottom"))
-        for slot in ("layer", "shoe", "extra"):
-            item = best(slot)
-            if not item:
-                continue
-            if (
-                slot == "layer"
-                and (hot or n == 0)
-                and not cold
-                and not shoulders
-                and item.shape not in alternatives
-                and not any(matches(item, k) for k in wanted)
-            ):
-                continue
-            selected.append(item)
+            or (not hot and n != 0 and style != SPORT)
+        )
+        selected = assemble(pool, score, layer, dress_bonus, used_looks)
         used.update(selected)
+        used_looks.add(selected)
         kept = next((i.color for i in selected if i.color in palette), None)
-        accent = next((i for i in selected if i.color in ACCENTS), None)
-        reason = (
-            (
-                "Повторяем оттенок с фото — " + kept + "."
-                if kept
-                else "Меняем палитру и сохраняем чёткую линию силуэта."
-            )
-            if n == 0
-            else (
-                "Начните с другой основы и сравните, как меняется силуэт."
-                if n == 1
-                else (
-                    f"Цветовой акцент — {accent.name.lower()} ({accent.color})."
-                    if accent
-                    else "Попробуйте контраст фактур вместо яркого цвета."
-                )
-            )
+        repeated = next(
+            (i.color for i in selected if sum(j.color == i.color for j in selected) > 1), None
         )
+        if repeated:
+            reason = f"Оттенок «{repeated}» связывает детали комплекта."
+        elif kept:
+            reason = f"Сохранили оттенок с фото — {kept}."
+        else:
+            reason = "Палитра строится на контрасте оттенков."
         key = next(
             (
                 i
@@ -500,6 +715,10 @@ def recommend(gender, pieces, prompt="", previous=None, focus=None, filters=Filt
             selected[0],
         )
         detail = key.notes.split(". ")[-1]
-        reason += f" {key.name}. {detail}."
-        results.append(Look(tuple(selected), reason, tuple(tips)))
+        reason += f" {detail}."
+        notes = tips.copy()
+        reason = styling_tip(style, {i.shape for i in selected}, reason)
+        if not any(i.slot == "shoe" for i in selected) and any(i.slot == "shoe" for i in pool):
+            notes.append("В выбранном магазине нет совместимой обуви к этой основе.")
+        results.append(Look(selected, reason, tuple(notes), style))
     return tuple(results)

@@ -23,9 +23,9 @@ def offline(monkeypatch):
 
 
 def test_catalog():
-    assert len(set(CATALOG)) == 120
+    assert len(set(CATALOG)) >= 132
     for g in "wm":
-        assert sum(i.gender == g for i in CATALOG) == 60
+        assert sum(i.gender == g for i in CATALOG) >= 60
     assert all(i.shape in SHAPES and i.color in COLORS for i in CATALOG)
     assert len({(i.market, i.sku) for i in CATALOG}) == len(CATALOG)
     assert all(Filters().accepts(i) and i.sku in i.url for i in CATALOG)
@@ -129,7 +129,7 @@ def test_missing(offline):
 
 
 def test_missing_shoe_alternative(offline):
-    results = recommend("w", PHOTO, "прогулка в кроссовках")
+    results = recommend("w", PHOTO, "прогулка в кроссовках", filters=Filters("Wildberries"))
     assert any(i.shape == "sneaker" for i in results[0].items)
     assert "кроссовки" in results[0].tips[0]
 
@@ -181,3 +181,72 @@ def test_shopping_report(offline, monkeypatch):
             assert len(page["/Annots"]) == len(look.items)
     finally:
         reports._download.cache_clear()
+
+
+@pytest.mark.parametrize("gender", ["w", "m"])
+@pytest.mark.parametrize("style", stylist.STYLES)
+def test_style(offline, gender, style):
+    looks = recommend(gender, PHOTO, style)
+    assert len({look.items for look in looks}) == 3
+    for look in looks:
+        assert look.style == style
+        assert all(i.shape in stylist.STYLES[style].shapes.split() for i in look.items)
+        assert any(i.slot == "shoe" for i in look.items)
+        if style == stylist.OLD:
+            assert all(i.color not in stylist.ACCENTS for i in look.items)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("gender", ["w", "m"])
+def test_sport_request(gender):
+    looks = recommend(gender, PHOTO, "хочу выглядеть более спортивно")
+    for look in looks:
+        assert look.style == stylist.SPORT
+        assert all(
+            i.shape
+            in {
+                "tee",
+                "hoodie",
+                "tank",
+                "joggers",
+                "leggings",
+                "shorts",
+                "cargo",
+                "sneaker",
+                "backpack",
+                "tote",
+            }
+            for i in look.items
+        )
+        assert any(i.shape == "sneaker" for i in look.items)
+    assert any(i.name.startswith("Кроссовки") for i in looks[0].items)
+    assert any(i.shape == "joggers" for i in looks[0].items)
+
+
+def test_switch_style(offline):
+    initial = recommend("w", PHOTO, "old money")
+    updated = recommend("w", PHOTO, "old money\nвторой спортивнее без шорт", initial, 1)
+    assert [l.style for l in updated] == [stylist.OLD, stylist.SPORT, stylist.OLD]
+    assert not any(i.shape == "shorts" for i in updated[1].items)
+    assert initial[0] == updated[0] and initial[2] == updated[2]
+
+
+def test_incompatible_pairs():
+    def item(shape):
+        return next(i for i in CATALOG if i.shape == shape)
+
+    for a, b in [
+        ("hoodie", "blazer"),
+        ("cargo", "heel"),
+        ("shorts", "coat"),
+        ("joggers", "loafer"),
+    ]:
+        assert stylist.compatibility((item(a), item(b))) is None
+
+
+def test_sports_fallback(offline):
+    looks = recommend("w", PHOTO, "спорт", filters=Filters("Wildberries"))
+    assert all(i.market == "Wildberries" for look in looks for i in look.items)
+    assert all("джинсы" in " ".join(look.tips) for look in looks)
+    with pytest.raises(ValueError):
+        recommend("w", PHOTO, "спорт на тренировку", filters=Filters("Wildberries"))

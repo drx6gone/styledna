@@ -8,7 +8,16 @@ import streamlit as st
 
 from src.analysis import COLORS, LABELS, Piece, read_image, segment
 from src.report import shopping_report
-from src.stylist import CATALOG_DATE, ROOT, TITLES, Filters, observations, recommend, target
+from src.stylist import (
+    CATALOG_DATE,
+    MARKETS,
+    ROOT,
+    STYLES,
+    Filters,
+    observations,
+    recommend,
+    target,
+)
 
 st.set_page_config(page_title="StyleDNA · Персональный стилист", page_icon="✳", layout="wide")
 state = st.session_state
@@ -159,6 +168,12 @@ def review():
             key="review_gender",
         )
         state.gender = "w" if gender == "Женский" else "m"
+        style = st.radio("Стиль", ["По фото", *STYLES], horizontal=True, key="style_choice")
+        st.caption(
+            STYLES[style].hint + "."
+            if style in STYLES
+            else "Можно выбрать направление или описать свой стиль в пожеланиях."
+        )
         goals = st.multiselect(
             "Что хотите подчеркнуть?",
             [
@@ -180,9 +195,9 @@ def review():
         )
         saved = state.get("filters", Filters())
         with st.expander("Где искать вещи и как отбирать товары"):
-            markets = ["Обе площадки", "Ozon", "Wildberries"]
+            markets = [Filters().market, *MARKETS]
             market = st.radio(
-                "Магазин", markets, index=markets.index(saved.market), horizontal=True
+                "Магазин", markets, index=markets.index(saved.market), horizontal=True, key="market"
             )
             a, b = st.columns(2)
             ratings = [4.8, 4.9]
@@ -190,12 +205,14 @@ def review():
             rating = a.selectbox("Рейтинг от", ratings, index=ratings.index(saved.rating))
             count = b.selectbox("Отзывов или оценок от", counts, index=counts.index(saved.count))
             st.caption(
-                "Ozon показывает число отзывов, Wildberries — число оценок. Они могут объединять разные варианты товара."
+                "Для Wildberries учитываем число оценок, для остальных магазинов — отзывов. Они могут объединять разные варианты товара."
             )
         if st.button(
             "Подобрать три образа  →", type="primary", width="stretch", disabled=not pieces
         ):
-            prompt = ", ".join(goals + ([request] if request else []))
+            prompt = ", ".join(
+                ([style] if style in STYLES else []) + goals + ([request] if request else [])
+            )
             prompts = [prompt] * 3
             state.filters = Filters(market, rating, count)
             looks = generate(pieces, prompts)
@@ -203,7 +220,7 @@ def review():
                 state.confirmed = [
                     (state[f"item{i}"], state[f"color{i}"]) for i in range(len(state.detected))
                 ]
-                state.inputs = (request, goals)
+                state.inputs = (request, goals, style)
                 state.update(pieces=pieces, history=[(prompt, prompts, looks)], step=3)
                 st.rerun()
 
@@ -212,34 +229,70 @@ def back():
     state.step = 2
     state["request"] = state.inputs[0]
     state["goals"] = state.inputs[1]
+    state["style_choice"] = state.inputs[2] or "По фото"
+
+
+SLOTS = {
+    "top": "Верх",
+    "bottom": "Низ",
+    "dress": "Основа",
+    "shoe": "Обувь",
+    "layer": "Второй слой",
+    "extra": "Аксессуар",
+}
 
 
 def product_card(item):
     name = escape(item.name)
     return (
         f'<a class="product" href="{escape(item.url)}" target="_blank" rel="noopener noreferrer">'
+        f'<span class="slot">{SLOTS[item.slot]}</span>'
         f'<img src="{escape(item.photo)}" referrerpolicy="no-referrer" alt="{name}">'
         '<span class="product-info">'
         f"<strong>{name}</strong>"
         f'<span class="shade"><span class="swatch" style="background:{COLORS[item.color]}"></span>{escape(item.color)}</span>'
-        f'<span class="rating">★ {item.rating:.1f} · {item.feedback}</span>'
-        f'<span class="store">{item.market} ↗</span>'
+        f'<span class="rating"><b>★ {item.rating:.1f}</b> {item.feedback}</span>'
+        f'<span class="store">На {item.market} <span>↗</span></span>'
         "</span></a>"
     )
 
 
-def results():
+def show_look(look):
+    colors = dict.fromkeys(i.color for i in look.items)
+    swatches = "".join(f'<span title="{c}" style="background:{COLORS[c]}"></span>' for c in colors)
+    title = look.style or "По фото"
     html(
-        '<div class="kicker">Ваша подборка &nbsp; / &nbsp; '
-        + ("Женский" if state.gender == "w" else "Мужской")
-        + ' гардероб</div><div class="sub">Три варианта <i>для вас</i></div>'
+        f'<div class="look-title">{title}<div class="palette">{swatches}</div></div>'
+        f'<div class="rationale">{escape(look.reason)}</div>'
     )
+    for tip in look.tips:
+        st.info(tip)
+    html('<div class="products">' + "".join(product_card(i) for i in look.items) + "</div>")
+    with st.expander("Посадка и артикулы"):
+        for item in look.items:
+            st.write(f"**{item.name}** · {item.notes}.")
+            st.caption(f"{item.market} · артикул {item.sku}")
+
+
+def results():
     history = state.history
     _, prompts, looks = history[-1]
     filters = state.filters
+    html(
+        '<div class="kicker">'
+        + ("Женский" if state.gender == "w" else "Мужской")
+        + ' гардероб</div><div class="sub">Ваши <i>образы</i></div>'
+    )
+    labels = ["Образ 01", "Образ 02", "Образ 03"]
+    if "show_next" in state:
+        state["look_tab"] = labels[state.pop("show_next")]
+    active = st.radio(
+        "Посмотреть образ", labels, horizontal=True, key="look_tab", label_visibility="collapsed"
+    )
+    show_look(looks[labels.index(active)])
     st.caption(
-        f"{filters.market} · от {filters.rating:.1f} ★ · от {filters.count} отзывов на Ozon или оценок на Wildberries. "
-        f"Подборка от {CATALOG_DATE}. Данные могут измениться. Нажмите на вещь, чтобы проверить цену, размер и наличие."
+        f"{filters.market} · от {filters.rating:.1f} ★ · от {filters.count} отзывов или оценок · подборка от {CATALOG_DATE}. "
+        "Проверьте цену, размер, рейтинг и наличие в магазине."
     )
     with st.expander("Фото и история пожеланий"):
         a, b = st.columns([1, 3])
@@ -247,17 +300,6 @@ def results():
         b.write(observations(state.pieces))
         for msg, _, _ in history:
             b.text(msg or "Автоматический подбор по фото")
-    for tip in dict.fromkeys(t for l in looks for t in l.tips):
-        st.info(tip)
-    for n, (col, look) in enumerate(zip(st.columns(3, gap="medium"), looks)):
-        with col:
-            html(f'<div class="kicker">Образ 0{n + 1}</div><div class="outfit">{TITLES[n]}</div>')
-            html('<div class="products">' + "".join(product_card(i) for i in look.items) + "</div>")
-            st.write(look.reason)
-            with st.expander("О посадке и деталях"):
-                for item in look.items:
-                    st.write(f"**{item.name}** · {item.notes}.")
-                    st.caption(f"{item.market} · артикул {item.sku}")
     st.divider()
     a, b = st.columns([2, 1], gap="large")
     with a:
@@ -278,6 +320,8 @@ def results():
                 updated = generate(state.pieces, edits, looks, focus)
                 if updated:
                     history.append((change, edits, updated))
+                    if focus is not None:
+                        state.show_next = focus
                     st.rerun()
         if len(history) > 1 and st.button("↶  Отменить изменение"):
             history.pop()

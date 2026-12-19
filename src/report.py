@@ -68,7 +68,7 @@ def report(pieces, looks, photos=None):
             12,
             "#953b29",
         )
-        label(744, TITLES[n], 27)
+        label(744, look.style or TITLES[n], 27)
         label(709, "На фото  ·  " + "  /  ".join(f"{p.name} — {p.color}" for p in pieces), 11)
         label(655, observations(pieces), 12)
         y = label(606, look.reason, 13, "#953b29") - 8
